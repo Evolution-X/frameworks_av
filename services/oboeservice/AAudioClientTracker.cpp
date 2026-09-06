@@ -88,8 +88,9 @@ aaudio_result_t AAudioClientTracker::registerClient(pid_t pid,
         status = binder->linkToDeath(notificationClient);
         ALOGW_IF(status != NO_ERROR, "registerClient() linkToDeath = %d\n", status);
         status = binder->addFrozenStateChangeCallback(notificationClient);
-        ALOGW_IF(status != NO_ERROR, "registerClient() addFrozenStateChangeCallback = %d\n",
-                 status);
+        // Frozen-state notifications are optional on older kernels.
+        ALOGW_IF(status != NO_ERROR && status != INVALID_OPERATION,
+                 "registerClient() addFrozenStateChangeCallback = %d\n", status);
         return AAudioConvert_androidToAAudioResult(status);
     } else {
         ALOGW("registerClient(%d) already registered!", pid);
@@ -101,7 +102,7 @@ aaudio_result_t AAudioClientTracker::registerClient(pid_t pid,
                 ALOGE("registerClient() linkToDeath status = %d\n", status);
             } else {
                 status = binder->addFrozenStateChangeCallback(notificationClient);
-                if (status != NO_ERROR) {
+                if (status != NO_ERROR && status != INVALID_OPERATION) {
                     ALOGE("registerClient() addFrozenStateChangeCallback status = %d\n",
                           status);
                 }
