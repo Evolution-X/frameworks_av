@@ -3693,6 +3693,22 @@ status_t MediaCodec::createInputSurface(sp<MediaSurfaceType>* surface) {
     return err;
 }
 
+#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_MEDIA_MIGRATION)
+// Prebuilt libraries built against android-17.0.0_r1 import createInputSurface with an
+// IGraphicBufferProducer.
+status_t createInputSurfaceR1(MediaCodec* codec, sp<IGraphicBufferProducer>* bufferProducer)
+        __asm__("_ZN7android10MediaCodec18createInputSurfaceEPNS_2spINS_22IGraphicBufferProducerEEE");
+
+status_t createInputSurfaceR1(MediaCodec* codec, sp<IGraphicBufferProducer>* bufferProducer) {
+    sp<MediaSurfaceType> surface;
+    status_t err = codec->createInputSurface(&surface);
+    if (err == NO_ERROR) {
+        *bufferProducer = mediaflagtools::surfaceTypeToIGBP(surface);
+    }
+    return err;
+}
+#endif
+
 uint64_t MediaCodec::getGraphicBufferSize() {
     if (mDomain != DOMAIN_VIDEO && mDomain != DOMAIN_IMAGE) {
         return 0;
