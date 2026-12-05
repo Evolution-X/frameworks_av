@@ -5960,7 +5960,12 @@ status_t CameraService::ServiceListener::initialize(bool isProcessLocalTest) {
     if (flags::camera_freeze_aware() && !isVendorListener()) {
         ALOGV("ServiceListener add frozen state change callback");
         mFrozenCallback = sp<CameraFrozenStateCallback>::make(this, mListenerPid);
-        ret = remoteBinder->addFrozenStateChangeCallback(mFrozenCallback);
+        status_t freezeRet = remoteBinder->addFrozenStateChangeCallback(mFrozenCallback);
+        if (freezeRet != NO_ERROR) {
+            ALOGW("ServiceListener addFrozenStateChangeCallback failed: %s (%d)",
+                  strerror(-freezeRet), freezeRet);
+            mFrozenCallback.clear();
+        }
     }
     return ret;
 }
