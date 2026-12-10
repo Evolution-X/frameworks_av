@@ -109,7 +109,14 @@ cc_library {
         "camera2/OutputConfiguration.cpp",
         "camera2/SessionConfiguration.cpp",
         "camera2/SubmitInfo.cpp",
-    ],
+    ] + select(soong_config_variable("camera", "needs_offline_proc"), {
+        true: [
+            ":libcamera_client_offlineproc_aidl",
+            "OfflineParameters.cpp",
+            "OfflineProcClient.cpp",
+        ],
+        default: [],
+    }),
 
     shared_libs: [
         "android.hardware.common.fmq-V1-cpp",
@@ -197,6 +204,17 @@ filegroup {
         "aidl/android/hardware/camera2/impl/MultiResConcurrentReadersStartInfo.aidl",
         "aidl/android/hardware/camera2/utils/OutputAndInputStreamIds.aidl",
         "aidl/android/hardware/camera2/utils/SessionConfigurationAndStreamIds.aidl",
+    ],
+    path: "aidl",
+}
+
+// Offline post-processing service used by the Nothing Camera. Native only:
+// OfflineParameters has no Java implementation.
+filegroup {
+    name: "libcamera_client_offlineproc_aidl",
+    srcs: [
+        "aidl/android/hardware/IOfflineProcClient.aidl",
+        "aidl/android/hardware/IOfflineProcService.aidl",
     ],
     path: "aidl",
 }

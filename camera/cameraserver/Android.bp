@@ -40,7 +40,12 @@ soong_config_module_type {
 cameraserver_cc_binary {
     name: "cameraserver",
 
-    srcs: ["main_cameraserver.cpp"],
+    srcs: [
+        "main_cameraserver.cpp",
+    ] + select(soong_config_variable("camera", "needs_offline_proc"), {
+        true: ["OfflineProcService.cpp"],
+        default: [],
+    }),
 
     defaults: [
         "libcameraservice_deps",
@@ -80,7 +85,10 @@ cameraserver_cc_binary {
 
     cflags: [
         "-Wno-unused-parameter",
-    ] + select(soong_config_variable("camera", "package_name"), {
+    ] + select(soong_config_variable("camera", "needs_offline_proc"), {
+        true: ["-DNEEDS_OFFLINE_PROC"],
+        default: [],
+    }) + select(soong_config_variable("camera", "package_name"), {
         any @ flag_val: ["-DCAMERA_PACKAGE_NAME=\"" + flag_val + "\""],
         default: [],
     }),
