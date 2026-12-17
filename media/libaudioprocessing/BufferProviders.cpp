@@ -304,6 +304,13 @@ void DownmixerBufferProvider::copyFrames(void *dst, const void *src, size_t fram
     }
 }
 
+/*static*/ bool DownmixerBufferProvider::supportsOutputChannelMask(audio_channel_mask_t mask)
+{
+    // The AOSP effect only mixes to stereo. Vendor effects may support other layouts.
+    return sIsMultichannelCapable && (mask == AUDIO_CHANNEL_OUT_STEREO ||
+            memcmp(&sDwnmFxDesc.uuid, &EFFECT_IMPL_UUID_DOWNMIX, sizeof(effect_uuid_t)) != 0);
+}
+
 /* call once in a pthread_once handler. */
 /*static*/ status_t DownmixerBufferProvider::init()
 {
