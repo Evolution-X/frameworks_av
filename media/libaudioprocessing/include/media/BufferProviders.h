@@ -110,7 +110,7 @@ public:
 
     bool isValid() const { return mDownmixInterface.get() != NULL; }
     static status_t init();
-    static bool isMultichannelCapable() { return sIsMultichannelCapable; }
+    static bool supportsOutputChannelMask(audio_channel_mask_t mask);
 
 protected:
     sp<EffectsFactoryHalInterface> mEffectsFactory;

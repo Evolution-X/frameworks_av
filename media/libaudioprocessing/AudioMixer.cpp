@@ -174,7 +174,7 @@ status_t AudioMixer::Track::prepareForDownmix()
     // DownmixerBufferProvider is only used for position masks.
     if (audio_channel_mask_get_representation(channelMask)
                 == AUDIO_CHANNEL_REPRESENTATION_POSITION
-            && DownmixerBufferProvider::isMultichannelCapable()) {
+            && DownmixerBufferProvider::supportsOutputChannelMask(mMixerChannelMask)) {
 
         // Check if we have a float or int16 downmixer, in that order.
         for (const audio_format_t format : { AUDIO_FORMAT_PCM_FLOAT, AUDIO_FORMAT_PCM_16_BIT }) {

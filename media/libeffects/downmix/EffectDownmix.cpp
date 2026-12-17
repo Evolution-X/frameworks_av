@@ -99,10 +99,9 @@ audio_effect_library_t AUDIO_EFFECT_LIBRARY_INFO_SYM = {
     .get_descriptor = DownmixLib_GetDescriptor,
 };
 
-// AOSP insert downmix UUID: 93f04452-e4fe-41cc-91f9-e475b6d1d69f
 static const effect_descriptor_t gDownmixDescriptor = {
         EFFECT_UIID_DOWNMIX__, //type
-        {0x93f04452, 0xe4fe, 0x41cc, 0x91f9, {0xe4, 0x75, 0xb6, 0xd1, 0xd6, 0x9f}}, // uuid
+        EFFECT_IMPL_UUID_DOWNMIX,
         EFFECT_CONTROL_API_VERSION,
         EFFECT_FLAG_TYPE_INSERT | EFFECT_FLAG_INSERT_FIRST,
         0, //FIXME what value should be reported? // cpu load
