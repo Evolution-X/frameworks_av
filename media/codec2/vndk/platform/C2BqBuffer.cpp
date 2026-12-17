@@ -35,6 +35,7 @@
 #include <C2FenceFactory.h>
 #include <C2SurfaceSyncObj.h>
 
+#include <algorithm>
 #include <atomic>
 #include <list>
 #include <map>
@@ -325,18 +326,24 @@ bool getGenerationNumberAndUsage(const sp<HGraphicBufferProducer> &producer,
 class C2BufferQueueBlockPool::Impl
         : public std::enable_shared_from_this<C2BufferQueueBlockPool::Impl> {
 private:
-    c2_status_t handleProducerTransportFailure(
-            const char *operation,
-            const Return<void> &transResult) {
+    static constexpr int64_t kRetryDelayUs = 10000;
+
+    c2_status_t handleDequeueFailure(const Return<void> &transResult) {
         static constexpr int64_t kTransportFailureLogIntervalUs = 5000000;
+        static constexpr int64_t kMaxBackoffUs = 250000;
 
         const int64_t now = getTimestampNow();
         if (mLastIgbpTransactionFailureLogTs == 0
                 || now >= mLastIgbpTransactionFailureLogTs + kTransportFailureLogIntervalUs) {
-            ALOGW("%s transaction failed: %s",
-                  operation, transResult.description().c_str());
+            ALOGW("dequeueBuffer transaction failed: %s", transResult.description().c_str());
             mLastIgbpTransactionFailureLogTs = now;
         }
+        if (transResult.isDeadObject()) {
+            return C2_BAD_STATE;
+        }
+        // A frozen producer can reject every Binder call until it thaws.
+        mRetryDelayUs = mRetryDelayUs ? std::min(kMaxBackoffUs, 2 * mRetryDelayUs) : kRetryDelayUs;
+        mRetryAfterUs = now + mRetryDelayUs;
         return C2_BLOCKING;
     }
 
@@ -370,8 +377,9 @@ private:
                 });
         if (!transResult.isOk()) {
             ++mDqFailure;
-            return handleProducerTransportFailure("dequeueBuffer", transResult);
+            return handleDequeueFailure(transResult);
         }
+        mRetryDelayUs = 0;
         if (status != android::OK) {
             ++mDqFailure;
             if (status == android::INVALID_OPERATION ||
@@ -644,8 +652,6 @@ public:
             return mInit;
         }
 
-        static int kMaxIgbpRetryDelayUs = 10000;
-
         std::unique_lock<std::mutex> lock(mMutex);
         if (mInvalidated) {
             return C2_BAD_STATE;
@@ -679,12 +685,19 @@ public:
 
             return C2_OK;
         }
-        c2_status_t status = fetchFromIgbp_l(width, height, format, usage, block, fence);
+        c2_status_t status = C2_BLOCKING;
+        if (!mRetryAfterUs || getTimestampNow() >= mRetryAfterUs) {
+            mRetryAfterUs = 0;
+            status = fetchFromIgbp_l(width, height, format, usage, block, fence);
+        }
         if (status == C2_BLOCKING) {
+            const bool backoff = mRetryAfterUs != 0;
             lock.unlock();
-            if (!fence) {
-                // in order not to drain cpu from component's spinning
-                ::usleep(kMaxIgbpRetryDelayUs);
+            if (backoff && fence) {
+                *fence = C2Fence();
+            }
+            if (!fence || backoff) {
+                ::usleep(kRetryDelayUs);
             }
         }
         return status;
@@ -741,6 +754,10 @@ public:
             sp<GraphicBuffer> buffers[NUM_BUFFER_SLOTS];
             std::scoped_lock<std::mutex> lock(mMutex);
             int32_t oldGeneration = mGeneration;
+            mRetryDelayUs = 0;
+            mRetryAfterUs = 0;
+            mDqFailure = 0;
+            mLastIgbpTransactionFailureLogTs = 0;
             if (producer) {
                 mProducer = producer;
                 mProducerId = producerId;
@@ -880,6 +897,8 @@ private:
     int64_t mLastDqTs;
     int64_t mLastDqLogTs;
     int64_t mLastIgbpTransactionFailureLogTs;
+    int64_t mRetryDelayUs = 0;
+    int64_t mRetryAfterUs = 0;
 
     const std::shared_ptr<C2Allocator> mAllocator;
 
