@@ -200,10 +200,9 @@ void AudioPolicyManager::addRoutableDeviceToProfiles(const sp<DeviceDescriptor> 
 
             bool isSupported = profile->supportsDevice(device);
 
-            // When flag is disabled or there is not dynamic profiles,
-            // routable should be equivalent to supported.
-            // For HIDL HAL, routable should be the same as supported.
-            bool isRoutable = hwModule->getHalVersionMajor() < 3 ? isSupported :
+            // HIDL profiles lack HAL port IDs and need an open stream to query the mix port.
+            bool isRoutable = hwModule->getHalVersionMajor() < 3 ||
+                profile->getHalId() == AUDIO_PORT_HANDLE_NONE ||
                 !profile->hasDynamicAudioProfile() ||
                 !com::android::media::audio::check_route_in_get_audio_mix_port() ||
                 mpClientInterface->getAudioMixPort(&devicePort, &mixPort,
