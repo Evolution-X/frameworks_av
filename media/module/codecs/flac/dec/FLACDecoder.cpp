@@ -283,6 +283,8 @@ status_t FLACDecoder::parseMetadata(const uint8_t *inBuffer, size_t inBufferLen)
             ALOGE("parseMetadata: failed to reset FLAC stream decoder");
             return FAILED_TRANSACTION;
         }
+        // The retry replays all buffered blocks, including any earlier STREAMINFO.
+        mStreamInfoValid = false;
         mBufferPos = 0;
         ALOGV("parseMetadata: do not have full metadata blocks yet");
         return WOULD_BLOCK;
