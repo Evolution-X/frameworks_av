@@ -113,6 +113,11 @@ struct ParsingResult {
  */
 ParsingResult parse(const char* path = nullptr);
 
+/** Parse the optional framework policy against the AIDL insert effects keyed by UUID.
+ * An invalid file yields no overrides. An explicitly empty stream is preserved.
+ */
+std::vector<OutputStream> parseAidlPolicy(const char* path, const Effects& effects);
+
 } // namespace effectsConfig
 } // namespace android
 #endif  // ANDROID_MEDIA_EFFECTSCONFIG_H

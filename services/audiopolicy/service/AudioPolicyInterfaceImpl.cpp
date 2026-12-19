@@ -568,28 +568,37 @@ Status AudioPolicyService::startOutput(
 
     getPlaybackClientAndEffects(portId, client, audioPolicyEffects, __func__);
 
+    if (client == nullptr) return binderStatusFromStatusT(BAD_VALUE);
     if (audioPolicyEffects != 0) {
         // create audio processors according to stream
-        status_t status = audioPolicyEffects->addOutputSessionEffects(client->io, client->stream,
-                                                                      client->session);
+        status_t status = audioPolicyEffects->addOutputSessionEffects(
+                client->io, client->stream, client->session, client->portId);
         if (status != NO_ERROR && status != ALREADY_EXISTS) {
             ALOGW("Failed to add effects on session %d", client->session);
         }
     }
-    audio_utils::lock_guard _l(mMutex);
-    AutoCallerClear acc;
-    float volume;
-    bool muted;
-    status_t status = mAudioPolicyManager->startOutput(portId, &volume, &muted);
-    if (status == NO_ERROR) {
-        //TODO b/257922898: decide if/how we need to handle attributes update when playback starts
-        // or during playback
-        (void)mUsecaseValidator->startClient(client->io, client->portId, client->attributionSource,
-                client->attributes, nullptr /* callback */);
-        client->active = true;
-        onUpdateActiveSpatializerTracks_l();
-        _aidl_return->volume = volume;
-        _aidl_return->muted = muted;
+    status_t status;
+    {
+        audio_utils::lock_guard _l(mMutex);
+        AutoCallerClear acc;
+        float volume;
+        bool muted;
+        status = mAudioPolicyManager->startOutput(portId, &volume, &muted);
+        if (status == NO_ERROR) {
+            //TODO b/257922898: decide if/how we need to handle attributes update when playback starts
+            // or during playback
+            (void)mUsecaseValidator->startClient(client->io, client->portId, client->attributionSource,
+                    client->attributes, nullptr /* callback */);
+            client->active = true;
+            onUpdateActiveSpatializerTracks_l();
+            _aidl_return->volume = volume;
+            _aidl_return->muted = muted;
+        }
+        if (status == NO_ERROR || client->active) return binderStatusFromStatusT(status);
+    }
+    // Effect calls may re-enter policy, so unwind a failed start outside mMutex.
+    if (audioPolicyEffects != nullptr) {
+        audioPolicyEffects->releaseOutputSessionEffects(client->session, portId);
     }
     return binderStatusFromStatusT(status);
 }
@@ -617,7 +626,7 @@ status_t  AudioPolicyService::doStopOutput(audio_port_handle_t portId)
     if (client != nullptr && audioPolicyEffects != nullptr) {
         // release audio processors from the stream
         status_t status = audioPolicyEffects->releaseOutputSessionEffects(
-            client->io, client->stream, client->session);
+                client->session, client->portId);
         if (status != NO_ERROR && status != ALREADY_EXISTS) {
             ALOGW("Failed to release effects on session %d", client->session);
         }
@@ -656,7 +665,7 @@ void AudioPolicyService::doReleaseOutput(audio_port_handle_t portId)
     if (audioPolicyEffects != nullptr && client != nullptr && client->active) {
         // clean up effects if output was not stopped before being released
         audioPolicyEffects->releaseOutputSessionEffects(
-            client->io, client->stream, client->session);
+                client->session, client->portId);
     }
     audio_utils::lock_guard _l(mMutex);
     if (client != nullptr && client->active) {
@@ -695,7 +704,7 @@ status_t AudioPolicyService::doForceReleaseDirectOutput(audio_io_handle_t output
         if (audioPolicyEffects != nullptr && client->active) {
             // clean up effects if output was not stopped before being released
             audioPolicyEffects->releaseOutputSessionEffects(
-                    client->io, client->stream, client->session);
+                    client->session, client->portId);
         }
     }
     audio_utils::lock_guard _l(mMutex);

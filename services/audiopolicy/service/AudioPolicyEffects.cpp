@@ -20,11 +20,13 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
 #include <memory>
 #include <cutils/misc.h>
 #include <media/AudioEffect.h>
 #include <media/EffectsConfig.h>
 #include <system/audio.h>
+#include <system/audio_config.h>
 #include <system/audio_effects/audio_effects_conf.h>
 #include <system/audio_effects/audio_effects_utils.h>
 #include <utils/Vector.h>
@@ -58,6 +60,9 @@ AudioPolicyEffects::AudioPolicyEffects(const sp<EffectsFactoryHalInterface>& eff
         }
     } else if (loadResult > 0) {
         ALOGE("Effect config is partially invalid, skipped %d elements", loadResult);
+    }
+    if (effectsFactoryHal && !effectsFactoryHal->getHalVersion().isHidl()) {
+        loadAidlPolicy_l(*effectsFactoryHal);
     }
 }
 
@@ -174,10 +179,10 @@ status_t AudioPolicyEffects::queryDefaultOutputSessionEffects(audio_session_t au
         *count = 0;
         return BAD_VALUE;
     }
-    const std::vector<sp<AudioEffect>>& effects = it->second->mEffects;
+    const auto& effects = it->second;
     const size_t copysize = std::min(effects.size(), (size_t)*count);
     for (size_t i = 0; i < copysize; i++) {
-        descriptors[i] = effects[i]->descriptor();
+        descriptors[i] = effects[i].effect->descriptor();
     }
     if (effects.size() > *count) {
         status = NO_MEMORY;
@@ -188,83 +193,63 @@ status_t AudioPolicyEffects::queryDefaultOutputSessionEffects(audio_session_t au
 
 
 status_t AudioPolicyEffects::addOutputSessionEffects(audio_io_handle_t output,
-                         audio_stream_type_t stream,
-                         audio_session_t audioSession)
+        audio_stream_type_t stream, audio_session_t audioSession, audio_port_handle_t portId)
 {
     using android::effect::utils::operator==;
 
-    status_t status = NO_ERROR;
-
     audio_utils::lock_guard _l(mMutex);
-    // create audio processors according to stream
-    // FIXME: should we have specific post processing settings for internal streams?
-    // default to media for now.
-    if (stream >= AUDIO_STREAM_PUBLIC_CNT) {
+    // An explicit empty chain opts out of the legacy music fallback.
+    if (stream >= AUDIO_STREAM_PUBLIC_CNT &&
+            ((stream != AUDIO_STREAM_PATCH && stream != AUDIO_STREAM_REROUTING) ||
+             mOutputStreams.find(stream) == mOutputStreams.end())) {
         stream = AUDIO_STREAM_MUSIC;
     }
     auto it = mOutputStreams.find(stream);
-    if (it == mOutputStreams.end()) {
+    if (it == mOutputStreams.end() || it->second->empty()) {
         ALOGV("addOutputSessionEffects(): no output processing needed for this stream");
         return NO_ERROR;
     }
 
-    std::shared_ptr<EffectVector>& procDesc = mOutputSessions[audioSession];
-    if (procDesc == nullptr) {
-        procDesc = std::make_shared<EffectVector>(audioSession);
-    }
-    procDesc->mRefCount++;
-
-    ALOGV("addOutputSessionEffects(): session: %d, refCount: %d",
-          audioSession, procDesc->mRefCount);
-
-    // If we see a short count in effects for the session, we create any missing ones.
-    const size_t procDescSize = procDesc->mEffects.size();
-    if (const std::shared_ptr<EffectDescVector>& effects = it->second;
-        procDescSize < (*effects).size()) {
-        // make sure effects are associated to audio server even if we are executing a binder call
-        int64_t token = IPCThreadState::self()->clearCallingIdentity();
-        for (const std::shared_ptr<EffectDesc>& effect : *effects) {
-            // since the effects vector is small, we do a linear search here.
-            bool found = false;
-            for (const auto& existingEffect : procDesc->mEffects) {
-                if (existingEffect->descriptor().uuid == effect->mUuid) {
-                    found = true;
-                    break;
-                }
-            }
-            if (found) continue;
-
-            AttributionSourceState attributionSource;
-            attributionSource.packageName = "android";
-            attributionSource.token = sp<BBinder>::make();
-            auto fx = sp<AudioEffect>::make(attributionSource);
-            fx->set(nullptr /* type */, &effect->mUuid, 0 /* priority */, nullptr /* callback */,
-                    audioSession, output);
-            status_t status = fx->initCheck();
-            if (status != NO_ERROR && status != ALREADY_EXISTS) {
-                ALOGE("addOutputSessionEffects(): failed to create Fx  %s on session %d",
-                      effect->mName.c_str(), audioSession);
-                // fx goes out of scope and strong ref on AudioEffect is released
-                continue;
-            }
-            ALOGV("addOutputSessionEffects(): added Fx %s on session: %d for stream: %d",
-                  effect->mName.c_str(), audioSession, (int32_t)stream);
-            fx->setEnabled(true);
-            procDesc->mEffects.push_back(std::move(fx));
+    auto& active = mOutputSessions[audioSession];
+    // Create processors as audioserver even when handling a binder call.
+    int64_t token = IPCThreadState::self()->clearCallingIdentity();
+    for (const auto& effect : *it->second) {
+        auto existing = std::find_if(active.begin(), active.end(), [&](const auto& entry) {
+            return entry.effect->descriptor().uuid == effect->mUuid;
+        });
+        if (existing != active.end()) {
+            existing->ports.insert(portId);
+            continue;
         }
 
-        IPCThreadState::self()->restoreCallingIdentity(token);
+        AttributionSourceState attributionSource;
+        attributionSource.packageName = "android";
+        attributionSource.token = sp<BBinder>::make();
+        auto fx = sp<AudioEffect>::make(attributionSource);
+        fx->set(nullptr /* type */, &effect->mUuid, 0 /* priority */, nullptr /* callback */,
+                audioSession, output);
+        status_t status = fx->initCheck();
+        if (status != NO_ERROR && status != ALREADY_EXISTS) {
+            ALOGE("addOutputSessionEffects(): failed to create Fx  %s on session %d",
+                  effect->mName.c_str(), audioSession);
+            // fx goes out of scope and strong ref on AudioEffect is released
+            continue;
+        }
+        ALOGV("addOutputSessionEffects(): added Fx %s on session: %d for stream: %d",
+              effect->mName.c_str(), audioSession, (int32_t)stream);
+        fx->setEnabled(true);
+        active.push_back({std::move(fx), {portId}});
     }
-    return status;
+    IPCThreadState::self()->restoreCallingIdentity(token);
+    ALOGV("addOutputSessionEffects(): session: %d, port: %d, effects: %zu",
+          audioSession, portId, active.size());
+    if (active.empty()) mOutputSessions.erase(audioSession);
+    return NO_ERROR;
 }
 
-status_t AudioPolicyEffects::releaseOutputSessionEffects(audio_io_handle_t output,
-                         audio_stream_type_t stream,
-                         audio_session_t audioSession)
+status_t AudioPolicyEffects::releaseOutputSessionEffects(
+        audio_session_t audioSession, audio_port_handle_t portId)
 {
-    (void) output; // argument not used for now
-    (void) stream; // argument not used for now
-
     audio_utils::lock_guard _l(mMutex);
     auto it = mOutputSessions.find(audioSession);
     if (it == mOutputSessions.end()) {
@@ -272,13 +257,18 @@ status_t AudioPolicyEffects::releaseOutputSessionEffects(audio_io_handle_t outpu
         return NO_ERROR;
     }
 
-    std::shared_ptr<EffectVector> procDesc = it->second;
-    procDesc->mRefCount--;
-    ALOGV("releaseOutputSessionEffects(): session: %d, refCount: %d",
-          audioSession, procDesc->mRefCount);
-    if (procDesc->mRefCount == 0) {
-        procDesc->setProcessorEnabled(false);
-        procDesc->mEffects.clear();
+    auto& active = it->second;
+    for (auto entry = active.begin(); entry != active.end();) {
+        if (entry->ports.erase(portId) && entry->ports.empty()) {
+            entry->effect->setEnabled(false);
+            entry = active.erase(entry);
+        } else {
+            ++entry;
+        }
+    }
+    ALOGV("releaseOutputSessionEffects(): session: %d, port: %d, effects: %zu",
+          audioSession, portId, active.size());
+    if (active.empty()) {
         mOutputSessions.erase(it);
         ALOGV("releaseOutputSessionEffects(): output processing released from session: %d",
               audioSession);
@@ -906,6 +896,38 @@ status_t AudioPolicyEffects::loadAudioEffectConfig_ll(
     loadDeviceProcessingChain(processings->deviceprocess, mDeviceEffects);
 
     return skippedElements;
+}
+
+// AIDL reserves internal streams for the framework and Processing has no usage field.
+void AudioPolicyEffects::loadAidlPolicy_l(EffectsFactoryHalInterface& factory) {
+    const auto path = audio_find_readable_configuration_file("audio_effects_policy.xml");
+    if (path.empty()) return;
+
+    uint32_t count = 0;
+    if (factory.queryNumberEffects(&count) != OK) {
+        ALOGE("Cannot enumerate effects for %s", path.c_str());
+        return;
+    }
+    effectsConfig::Effects effects;
+    for (uint32_t i = 0; i < count; ++i) {
+        effect_descriptor_t desc;
+        if (factory.getDescriptor(i, &desc) != OK ||
+                (desc.flags & EFFECT_FLAG_TYPE_MASK) != EFFECT_FLAG_TYPE_INSERT) {
+            continue;
+        }
+        auto entry = std::make_shared<effectsConfig::Effect>();
+        entry->uuid = desc.uuid;
+        entry->name = effect::utils::ToString(desc.uuid);
+        effects.push_back(std::move(entry));
+    }
+
+    for (const auto& stream : effectsConfig::parseAidlPolicy(path.c_str(), effects)) {
+        auto& chain = mOutputStreams[stream.type];
+        chain = std::make_shared<EffectDescVector>();
+        for (const auto& entry : stream.effects) {
+            chain->push_back(std::make_shared<EffectDesc>(entry->name, entry->uuid));
+        }
+    }
 }
 
 status_t AudioPolicyEffects::loadAudioEffectConfigLegacy_l(const char *path)
