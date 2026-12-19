@@ -50,6 +50,7 @@ public:
     status_t decodeOneFrame(const uint8_t *inBuffer, size_t inBufferLen,
             void *outBuffer, size_t *outBufferLen, bool outputFloat = false);
     void flush();
+    bool flushForSeek();
 
 private:
     // stream properties
