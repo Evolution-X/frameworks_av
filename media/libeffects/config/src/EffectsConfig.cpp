@@ -20,7 +20,9 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
+#include <string_view>
 #include <unistd.h>
 
 #include <tinyxml2.h>
@@ -35,7 +37,6 @@ using namespace tinyxml2;
 namespace android {
 namespace effectsConfig {
 
-/** All functions except `parse(const char*)` are static. */
 namespace {
 
 /** @return all `node`s children that are elements and match the tag if provided. */
@@ -104,6 +105,8 @@ constexpr std::pair<audio_stream_type_t, const char*> STREAM_NAME_MAP<audio_stre
         {AUDIO_STREAM_DTMF, "dtmf"},
         {AUDIO_STREAM_TTS, "tts"},
         {AUDIO_STREAM_ASSISTANT, "assistant"},
+        {AUDIO_STREAM_PATCH, "patch"},
+        {AUDIO_STREAM_REROUTING, "rerouting"},
 };
 
 /** All input stream types which support effects.
@@ -161,7 +164,7 @@ bool parseLibrary(const XMLElement& xmlLibrary, Libraries* libraries) {
  * @return nullptr if not found, the element address if found.
  */
 template <class T>
-T findByName(const char* name, std::vector<T>& collection) {
+T findByName(const char* name, const std::vector<T>& collection) {
     auto it = find_if(begin(collection), end(collection),
                       [name](auto& item) { return item && item->name == name; });
     return it != end(collection) ? *it : nullptr;
@@ -241,7 +244,8 @@ bool parseEffect(const XMLElement& xmlEffect, Libraries& libraries, Effects* eff
  * @return true and pushes the stream in streams on success,
  *         false on failure. */
 template <class Stream>
-bool parseStream(const XMLElement& xmlStream, Effects& effects, std::vector<Stream>* streams) {
+bool parseStream(const XMLElement& xmlStream, const Effects& effects,
+                 std::vector<Stream>* streams) {
     const char* streamType = xmlStream.Attribute("type");
     if (streamType == nullptr) {
         ALOGE("stream must have a type: %s", dump(xmlStream));
@@ -361,6 +365,61 @@ ParsingResult parse(const char* path) {
 
     ALOGE("Could not parse effect configuration in any of the default locations.");
     return {nullptr, 0, ""};
+}
+
+std::vector<OutputStream> parseAidlPolicy(const char* path, const Effects& effects) {
+    XMLDocument doc;
+    if (doc.LoadFile(path) != XML_SUCCESS) {
+        ALOGE("Cannot load %s: %s", path, doc.ErrorStr());
+        return {};
+    }
+    auto hasText = [](const XMLElement& node) {
+        for (auto* child = node.FirstChild(); child; child = child->NextSibling()) {
+            if (child->ToText()) return true;
+        }
+        return false;
+    };
+    const auto* root = doc.RootElement();
+    if (!root || std::string_view(root->Name()) != "postprocess" || root->NextSiblingElement() ||
+            root->FirstAttribute() || hasText(*root)) {
+        ALOGE("Expected a single <postprocess> in %s", path);
+        return {};
+    }
+
+    std::vector<OutputStream> streams;
+    std::set<audio_stream_type_t> seen;
+    for (const XMLElement& node : getChildren(*root)) {
+        if (std::string_view(node.Name()) != "stream" || !node.Attribute("type") ||
+                node.FirstAttribute()->Next() || hasText(node) ||
+                !parseStream(node, effects, &streams)) {
+            ALOGE("Invalid stream in %s: %s", path, dump(node));
+            return {};
+        }
+        const auto type = streams.back().type;
+        if ((type != AUDIO_STREAM_PATCH && type != AUDIO_STREAM_REROUTING) ||
+                !seen.insert(type).second) {
+            ALOGE("Unsupported or duplicate stream in %s: %s", path, dump(node));
+            return {};
+        }
+        // A typo must not turn a chain into an explicit opt-out.
+        std::set<std::string_view> names;
+        for (const XMLElement& apply : getChildren(node)) {
+            const char* id = apply.Attribute("effect");
+            if (std::string_view(apply.Name()) != "apply" || apply.FirstChild() ||
+                    !id || !names.insert(id).second) {
+                ALOGE("Invalid or duplicate effect in %s: %s", path, dump(apply));
+                return {};
+            }
+            for (auto* attr = apply.FirstAttribute(); attr; attr = attr->Next()) {
+                const std::string_view name(attr->Name());
+                if (name != "effect") {
+                    ALOGE("Unexpected attribute in %s: %s", path, dump(apply));
+                    return {};
+                }
+            }
+        }
+    }
+    return streams;
 }
 
 } // namespace effectsConfig

@@ -20,6 +20,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <future>
+#include <map>
+#include <set>
 
 #include <android-base/thread_annotations.h>
 #include <audio_utils/mutex.h>
@@ -83,16 +85,12 @@ public:
                              effect_descriptor_t *descriptors,
                              uint32_t* count) EXCLUDES_AudioPolicyEffects_Mutex;
 
-    // Add all output effects associated to this output
-    // Effects are attached depending on the audio_stream_type_t
-    status_t addOutputSessionEffects(audio_io_handle_t output,
-                             audio_stream_type_t stream,
-                             audio_session_t audioSession) EXCLUDES_AudioPolicyEffects_Mutex;
-
-    // release all output effects associated with this output stream and audiosession
-    status_t releaseOutputSessionEffects(audio_io_handle_t output,
-                             audio_stream_type_t stream,
-                             audio_session_t audioSession) EXCLUDES_AudioPolicyEffects_Mutex;
+    // A session can mix ports with different default effects.
+    status_t addOutputSessionEffects(audio_io_handle_t output, audio_stream_type_t stream,
+                                     audio_session_t audioSession, audio_port_handle_t portId)
+            EXCLUDES_AudioPolicyEffects_Mutex;
+    status_t releaseOutputSessionEffects(audio_session_t audioSession, audio_port_handle_t portId)
+            EXCLUDES_AudioPolicyEffects_Mutex;
 
     // Add the effect to the list of default effects for sources of type |source|.
     status_t addSourceDefaultEffect(const effect_uuid_t *type,
@@ -202,6 +200,8 @@ private:
     status_t loadAudioEffectConfig_ll(const sp<EffectsFactoryHalInterface>& effectsFactoryHal)
             REQUIRES(mMutex, mDeviceEffectsMutex);
 
+    void loadAidlPolicy_l(EffectsFactoryHalInterface& factory) REQUIRES(mMutex);
+
     // Legacy: Begin methods below.
     // Parse audio_effects.conf - called from constructor.
     status_t loadAudioEffectConfigLegacy_l(const char* path) REQUIRES(mMutex);
@@ -261,8 +261,11 @@ private:
     // Automatic output effects are organized per audio_stream_type_t
     std::map<audio_stream_type_t, std::shared_ptr<EffectDescVector>> mOutputStreams
             GUARDED_BY(mMutex);
-    // Automatic output effects are unique for an audio_session_t.
-    std::map<audio_session_t, std::shared_ptr<EffectVector>> mOutputSessions
+    struct OutputEffect {
+        sp<AudioEffect> effect;
+        std::set<audio_port_handle_t> ports;
+    };
+    std::map<audio_session_t, std::vector<OutputEffect>> mOutputSessions
             GUARDED_BY(mMutex);
 
     /**
