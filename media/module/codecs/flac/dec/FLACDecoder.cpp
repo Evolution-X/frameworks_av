@@ -269,6 +269,13 @@ void FLACDecoder::flush() {
     }
 }
 
+bool FLACDecoder::flushForSeek() {
+    mBufferPos = 0;
+    mBufferDataSize = 0;
+    // A seek can resume with a frame whose header depends on STREAMINFO.
+    return FLAC__stream_decoder_flush(mDecoder);
+}
+
 status_t FLACDecoder::parseMetadata(const uint8_t *inBuffer, size_t inBufferLen) {
     ALOGV("parseMetadata: input size(%zu)", inBufferLen);
     //hexdump(inBuffer, inBufferLen);
