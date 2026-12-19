@@ -572,7 +572,8 @@ Status AudioPolicyService::startOutput(
     if (audioPolicyEffects != 0) {
         // create audio processors according to stream
         status_t status = audioPolicyEffects->addOutputSessionEffects(
-                client->io, client->stream, client->session, client->portId);
+                client->io, client->stream, client->attributes.usage, client->session,
+                client->portId);
         if (status != NO_ERROR && status != ALREADY_EXISTS) {
             ALOGW("Failed to add effects on session %d", client->session);
         }
