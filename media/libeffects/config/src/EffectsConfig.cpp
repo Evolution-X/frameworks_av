@@ -23,6 +23,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unistd.h>
 
 #include <tinyxml2.h>
@@ -268,7 +269,19 @@ bool parseStream(const XMLElement& xmlStream, const Effects& effects,
             ALOGE("Could not find effect referenced in: %s", dump(xmlApply));
             return false;
         }
-        stream.effects.emplace_back(effect);
+        if (const char* usage = xmlApply.get().Attribute("usage")) {
+            const std::string_view filter(usage);
+            if (!std::is_same_v<Stream, OutputStream> || std::string_view(streamType) != "music" ||
+                    (filter != "game" && filter != "non_game")) {
+                ALOGE("Invalid usage filter in %s", dump(xmlApply));
+                return false;
+            }
+            // Other chains may reference the same effect without a filter.
+            auto scoped = std::make_shared<Effect>(*effect);
+            scoped->usage = filter == "game" ? Effect::Usage::GAME : Effect::Usage::NON_GAME;
+            effect = std::move(scoped);
+        }
+        stream.effects.emplace_back(std::move(effect));
     }
     streams->push_back(std::move(stream));
     return true;
@@ -396,7 +409,8 @@ std::vector<OutputStream> parseAidlPolicy(const char* path, const Effects& effec
             return {};
         }
         const auto type = streams.back().type;
-        if ((type != AUDIO_STREAM_PATCH && type != AUDIO_STREAM_REROUTING) ||
+        if ((type != AUDIO_STREAM_PATCH && type != AUDIO_STREAM_REROUTING &&
+             type != AUDIO_STREAM_MUSIC) ||
                 !seen.insert(type).second) {
             ALOGE("Unsupported or duplicate stream in %s: %s", path, dump(node));
             return {};
@@ -406,13 +420,14 @@ std::vector<OutputStream> parseAidlPolicy(const char* path, const Effects& effec
         for (const XMLElement& apply : getChildren(node)) {
             const char* id = apply.Attribute("effect");
             if (std::string_view(apply.Name()) != "apply" || apply.FirstChild() ||
-                    !id || !names.insert(id).second) {
+                    !id || !names.insert(id).second ||
+                    (type == AUDIO_STREAM_MUSIC && !apply.Attribute("usage"))) {
                 ALOGE("Invalid or duplicate effect in %s: %s", path, dump(apply));
                 return {};
             }
             for (auto* attr = apply.FirstAttribute(); attr; attr = attr->Next()) {
                 const std::string_view name(attr->Name());
-                if (name != "effect") {
+                if (name != "effect" && name != "usage") {
                     ALOGE("Unexpected attribute in %s: %s", path, dump(apply));
                     return {};
                 }

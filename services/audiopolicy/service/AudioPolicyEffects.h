@@ -27,6 +27,7 @@
 #include <audio_utils/mutex.h>
 #include <cutils/misc.h>
 #include <media/AudioEffect.h>
+#include <media/EffectsConfig.h>
 #include <media/audiohal/EffectsFactoryHalInterface.h>
 #include <system/audio.h>
 #include <utils/Vector.h>
@@ -87,7 +88,8 @@ public:
 
     // A session can mix ports with different default effects.
     status_t addOutputSessionEffects(audio_io_handle_t output, audio_stream_type_t stream,
-                                     audio_session_t audioSession, audio_port_handle_t portId)
+                                     audio_usage_t usage, audio_session_t audioSession,
+                                     audio_port_handle_t portId)
             EXCLUDES_AudioPolicyEffects_Mutex;
     status_t releaseOutputSessionEffects(audio_session_t audioSession, audio_port_handle_t portId)
             EXCLUDES_AudioPolicyEffects_Mutex;
@@ -136,13 +138,16 @@ private:
                         mPriority(priority),
                         mId(id) { }
         // Modern EffectDesc usage:
-        EffectDesc(std::string_view name, const effect_uuid_t& uuid) :
+        EffectDesc(std::string_view name, const effect_uuid_t& uuid,
+                   effectsConfig::Effect::Usage usage = effectsConfig::Effect::Usage::ALL) :
                         EffectDesc(name,
                                    *EFFECT_UUID_NULL,
                                    String16(""),
                                    uuid,
                                    0,
-                                   AUDIO_UNIQUE_ID_ALLOCATE) { }
+                                   AUDIO_UNIQUE_ID_ALLOCATE) {
+            mUsage = usage;
+        }
         EffectDesc(const EffectDesc& orig) :
                         mName(orig.mName),
                         mTypeUuid(orig.mTypeUuid),
@@ -150,6 +155,7 @@ private:
                         mUuid(orig.mUuid),
                         mPriority(orig.mPriority),
                         mId(orig.mId),
+                        mUsage(orig.mUsage),
                         mParams(orig.mParams) { }
 
         const std::string mName;
@@ -158,6 +164,7 @@ private:
         const effect_uuid_t mUuid;
         const int32_t mPriority;
         const audio_unique_id_t mId;
+        effectsConfig::Effect::Usage mUsage = effectsConfig::Effect::Usage::ALL;
         std::vector<std::shared_ptr<const effect_param_t>> mParams;
     };
 

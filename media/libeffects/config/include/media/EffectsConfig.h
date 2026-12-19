@@ -26,6 +26,7 @@
 #include <system/audio_effect.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
@@ -60,6 +61,8 @@ struct EffectImpl {
 struct Effect : public EffectImpl {
     std::string name;
     bool isProxy;
+    enum class Usage : uint8_t { ALL, GAME, NON_GAME };
+    Usage usage = Usage::ALL;
     std::shared_ptr<EffectImpl> libSw; //< Only valid if isProxy
     std::shared_ptr<EffectImpl> libHw; //< Only valid if isProxy
 };

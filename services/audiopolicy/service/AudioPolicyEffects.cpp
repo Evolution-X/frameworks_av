@@ -193,11 +193,13 @@ status_t AudioPolicyEffects::queryDefaultOutputSessionEffects(audio_session_t au
 
 
 status_t AudioPolicyEffects::addOutputSessionEffects(audio_io_handle_t output,
-        audio_stream_type_t stream, audio_session_t audioSession, audio_port_handle_t portId)
+        audio_stream_type_t stream, audio_usage_t usage, audio_session_t audioSession,
+        audio_port_handle_t portId)
 {
     using android::effect::utils::operator==;
 
     audio_utils::lock_guard _l(mMutex);
+    const bool game = stream == AUDIO_STREAM_MUSIC && usage == AUDIO_USAGE_GAME;
     // An explicit empty chain opts out of the legacy music fallback.
     if (stream >= AUDIO_STREAM_PUBLIC_CNT &&
             ((stream != AUDIO_STREAM_PATCH && stream != AUDIO_STREAM_REROUTING) ||
@@ -214,6 +216,11 @@ status_t AudioPolicyEffects::addOutputSessionEffects(audio_io_handle_t output,
     // Create processors as audioserver even when handling a binder call.
     int64_t token = IPCThreadState::self()->clearCallingIdentity();
     for (const auto& effect : *it->second) {
+        using Usage = effectsConfig::Effect::Usage;
+        if ((effect->mUsage == Usage::GAME && !game) ||
+                (effect->mUsage == Usage::NON_GAME && game)) {
+            continue;
+        }
         auto existing = std::find_if(active.begin(), active.end(), [&](const auto& entry) {
             return entry.effect->descriptor().uuid == effect->mUuid;
         });
@@ -868,8 +875,8 @@ status_t AudioPolicyEffects::loadAudioEffectConfig_ll(
         for (auto& stream : processingChain) {
             auto effectDescs = std::make_shared<EffectDescVector>();
             for (auto& effect : stream.effects) {
-                effectDescs->push_back(
-                        std::make_shared<EffectDesc>(effect->name, effect->uuid));
+                effectDescs->push_back(std::make_shared<EffectDesc>(
+                        effect->name, effect->uuid, effect->usage));
             }
             streams[stream.type] = std::move(effectDescs);
         }
@@ -923,9 +930,23 @@ void AudioPolicyEffects::loadAidlPolicy_l(EffectsFactoryHalInterface& factory) {
 
     for (const auto& stream : effectsConfig::parseAidlPolicy(path.c_str(), effects)) {
         auto& chain = mOutputStreams[stream.type];
-        chain = std::make_shared<EffectDescVector>();
+        if (stream.type != AUDIO_STREAM_MUSIC || !chain) {
+            chain = std::make_shared<EffectDescVector>();
+        }
         for (const auto& entry : stream.effects) {
-            chain->push_back(std::make_shared<EffectDesc>(entry->name, entry->uuid));
+            using effect::utils::operator==;
+            // Keep the HAL order and any unrelated default effects.
+            bool found = false;
+            for (const auto& desc : *chain) {
+                if (desc->mUuid == entry->uuid) {
+                    desc->mUsage = entry->usage;
+                    found = true;
+                }
+            }
+            if (!found) {
+                chain->push_back(std::make_shared<EffectDesc>(
+                        entry->name, entry->uuid, entry->usage));
+            }
         }
     }
 }
