@@ -54,8 +54,10 @@
 #include <mediautils/ServiceUtilities.h>
 #include <mediautils/TimeCheck.h>
 #include <memunreachable/memunreachable.h>
+#include <system/audio.h>
 // required for effect matching
 #include <system/audio_effects/effect_aec.h>
+#include <system/audio_effects/effect_downmix.h>
 #include <system/audio_effects/effect_ns.h>
 #include <system/audio_effects/effect_spatializer.h>
 #include <system/audio_effects/effect_visualizer.h>
@@ -3268,7 +3270,7 @@ status_t AudioFlinger::closeOutput_nonvirtual(audio_io_handle_t output)
                     putOrphanEffectChain_l(mixChain);
                 }
             }
-            // save all effects to the default thread
+            // Move the remaining portable chains to the default thread.
             if (mPlaybackThreads.size()) {
                 const sp<IAfPlaybackThread> dstThread =
                         checkPlaybackThread_l(mPlaybackThreads.begin()->first);
@@ -3281,6 +3283,13 @@ status_t AudioFlinger::closeOutput_nonvirtual(audio_io_handle_t output)
                     std::vector<sp<IAfEffectChain>> effectChains =
                             playbackThread->getEffectChains_l();
                     for (const auto& ec : effectChains) {
+                        // The spatializer and its fallback downmixer belong to this output.
+                        if (playbackThread->type() == IAfThreadBase::SPATIALIZER
+                                && ec->sessionId() == AUDIO_SESSION_OUTPUT_STAGE
+                                && (ec->getEffectFromType_l(FX_IID_SPATIALIZER) != nullptr
+                                    || ec->getEffectFromType_l(EFFECT_UIID_DOWNMIX) != nullptr)) {
+                            continue;
+                        }
                         moveEffectChain_ll(ec->sessionId(), playbackThread.get(),
                                 dstThread.get());
                     }
