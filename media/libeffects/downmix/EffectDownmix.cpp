@@ -17,6 +17,8 @@
 #define LOG_TAG "EffectDownmix"
 //#define LOG_NDEBUG 0
 #include <log/log.h>
+#include <stdio.h>
+#include <string.h>
 
 #include "EffectDownmix.h"
 #include <audio_utils/ChannelMix.h>
@@ -514,6 +516,27 @@ static int32_t Downmix_Command(effect_handle_t self, uint32_t cmdCode, uint32_t 
         }
         ALOGV("Downmix_Command EFFECT_CMD_SET_AUDIO_MODE: %u", *(uint32_t *)pCmdData);
         break;
+
+    case EFFECT_CMD_DUMP: {
+        // Only the debug path passes a local file descriptor without a reply.
+        if (pCmdData == nullptr || cmdSize != sizeof(int32_t)
+                || replySize != nullptr || pReplyData != nullptr) {
+            return -EINVAL;
+        }
+        int32_t fd;
+        memcpy(&fd, pCmdData, sizeof(fd));
+        if (fd < 0) {
+            return -EINVAL;
+        }
+        const auto& config = pDwmModule->config;
+        if (dprintf(fd, "Downmix state=%d type=%d rate=%u channels=0x%x -> 0x%x\n",
+                static_cast<int>(pDownmixer->state), static_cast<int>(pDownmixer->type),
+                config.inputCfg.samplingRate, config.inputCfg.channels,
+                config.outputCfg.channels) < 0) {
+            return -errno;
+        }
+        break;
+    }
 
     case EFFECT_CMD_SET_CONFIG_REVERSE:
     case EFFECT_CMD_SET_INPUT_DEVICE:
